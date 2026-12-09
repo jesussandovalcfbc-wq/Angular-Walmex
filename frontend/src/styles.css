@@ -201,7 +201,7 @@
     background-image:url('/assets/LOGO.png');
     background-position:center;
     background-repeat:no-repeat;
-    background-size:cover;
+    background-size:100% 100%;
   }
   .loader-content {
     @apply flex flex-col items-center text-center;
