@@ -10324,7 +10324,7 @@ window.exportFposSelection = function (event) {
         var cajas = Math.ceil(row.pieces / packValue);
         
                   output.push([
-              'PACIFICA PRODUCE FARMS',
+              'WALMART MEXICO',
               store[1],   // Cust Name 
               product[0], // Descripcion 
               store[0] + ' WALMEX ' + window.ddmmyyyy4(loadDate, ''),
