@@ -205,11 +205,6 @@
   }
   .loader-content {
     @apply flex flex-col items-center text-center;
-    padding:18px 28px;
-    border-radius:18px;
-    background:rgba(3,25,67,.48);
-    box-shadow:0 8px 28px rgba(0,20,60,.22);
-    backdrop-filter:blur(2px);
   }
   .loader-logo { @apply mb-6 flex items-center; }
   .wm-text { @apply text-3xl font-black tracking-tight text-white!; }
