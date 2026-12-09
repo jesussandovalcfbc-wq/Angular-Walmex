@@ -325,7 +325,7 @@
     width:100%;
   }
   .comparativo-table-box {
-    width:100%;
+    width:max-content;
     max-width:100%;
     min-width:0;
     overflow-x:auto !important;
@@ -333,7 +333,7 @@
   }
   #tComp.comparativo-table {
     width:max-content;
-    min-width:100%;
+    min-width:0;
     table-layout:auto;
   }
   #tComp.comparativo-table th,
@@ -342,6 +342,10 @@
   }
   #tComp.comparativo-table.gasto-cfbc-expanded {
     min-width:1180px;
+  }
+  #viewComparativo:has(#tComp.gasto-cfbc-expanded) .comparativo-table-box {
+    flex:1 1 100% !important;
+    width:100%;
   }
   #tComp.comparativo-table.gasto-cfbc-expanded th:nth-child(9),
   #tComp.comparativo-table.gasto-cfbc-expanded th:nth-child(10) {
