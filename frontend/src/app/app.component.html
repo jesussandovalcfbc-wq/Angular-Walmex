@@ -167,9 +167,9 @@
 <!-- Vista COMPARATIVO -->
 <div id="viewComparativo" style="display:none; padding:10px 16px; overflow:visible !important; height:auto !important;">
 <!-- Layout: tabla pivot izquierda | gráfica derecha -->
-<div style="display:flex; gap:10px; align-items:flex-start; flex-wrap:wrap;">
+<div class="comparativo-layout" style="display:flex; gap:10px; align-items:flex-start; flex-wrap:wrap;">
 <!-- Columna izquierda: tabla pivot -->
-<div class="box" style="flex:1 1 420px; overflow:auto; min-width:320px;">
+<div class="box comparativo-table-box" style="flex:1 1 100%; overflow:auto; min-width:0; width:100%;">
 <div class="box-hdr comp-table-toolbar" id="compTableTitle">
 <span>Comparativo — ▶ semana → tiendas → productos</span>
 <div class="comp-export-actions">
@@ -177,13 +177,13 @@
 <button id="btnExportCompResumen" type="button" onclick="exportComparativoResumenExcel(event)" title="Descargar resumen por semana"><i class="fa-solid fa-file-arrow-down" aria-hidden="true"></i> Descargar resumen</button>
 </div>
 </div>
-<table class="t" id="tComp">
+<table class="t comparativo-table" id="tComp">
 <thead id="tCompHead"></thead>
 <tbody id="tCompBody"></tbody>
 </table>
 </div>
 <!-- Columna derecha: gráfica dinámica (oculta) -->
-<div class="box" style="flex:1 1 300px; overflow:visible; min-width:240px; visibility:hidden;">
+<div class="box comparativo-chart-placeholder" style="display:none; flex:1 1 300px; overflow:visible; min-width:240px; visibility:hidden;">
 <div class="box-hdr" id="compChartTitle">Venta CFBC por Semana</div>
 <div id="compChart" style="padding:8px; overflow-x:auto;"></div>
 </div>

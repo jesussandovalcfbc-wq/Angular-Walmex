@@ -321,6 +321,34 @@
     color:#075985 !important;
     border-color:#bae6fd !important;
   }
+  .comparativo-layout {
+    width:100%;
+  }
+  .comparativo-table-box {
+    width:100%;
+    max-width:100%;
+    min-width:0;
+    overflow-x:auto !important;
+    overflow-y:visible;
+  }
+  #tComp.comparativo-table {
+    width:max-content;
+    min-width:100%;
+    table-layout:auto;
+  }
+  #tComp.comparativo-table th,
+  #tComp.comparativo-table td {
+    white-space:nowrap;
+  }
+  #tComp.comparativo-table.gasto-cfbc-expanded {
+    min-width:1180px;
+  }
+  #tComp.comparativo-table.gasto-cfbc-expanded th:nth-child(9),
+  #tComp.comparativo-table.gasto-cfbc-expanded th:nth-child(10) {
+    min-width:116px;
+    white-space:normal;
+    line-height:1.25;
+  }
   #compTableTitle.comp-table-toolbar {
     display:flex;
     align-items:center;
