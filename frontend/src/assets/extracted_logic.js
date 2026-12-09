@@ -8091,6 +8091,10 @@ function sumMetrics(semSet, tiendaSet, prodSet){
 // por semana, así que se distribuye entre las cuatro rutas.
 var GASTO_CFBC_RUTAS = ['ENS', 'MXL 1', 'Ruta 2000', 'Rutas Playas'];
 var GASTO_CFBC_SEMANA_INICIAL = 202627;
+var GASTO_CFBC_GASOLINA_VEHICULOS = [
+  'FORD / TRANSIT 250 / 2020',
+  'FORD / TRANSIT / 2019'
+];
 
 function gastoCfbcExpandido(){
   return !!(state && state.gastoCfbcExpandido);
@@ -8145,10 +8149,17 @@ function gastoCfbcDesgloseParaSemanas(semSet, tiendaSet){
       rutasActivas.push(ruta);
     }
   });
-  if(!rutasActivas.length) return null;
-
   var encontrado = false;
-  var total = {nomina:0, casetas:0, comida:0, otros:0, total:0};
+  var total = {
+    nomina:0,
+    casetas:0,
+    comida:0,
+    otros:0,
+    gasolinaTransit250:0,
+    gasolinaTransit2019:0,
+    total:0
+  };
+  var gasolinaData = (DATA && DATA.gasolina_por_vehiculo) || {};
   (semSet || []).forEach(function(s){
     if(!esSemanaConGastoCfbc(s)) return;
     encontrado = true;
@@ -8160,8 +8171,19 @@ function gastoCfbcDesgloseParaSemanas(semSet, tiendaSet){
       total.otros += desglose.otros;
       total.total += desglose.total;
     });
+
+    // Gasolina no está relacionada con una tienda/ruta, por lo que se suma
+    // una sola vez por semana, independientemente de cuántas rutas estén
+    // seleccionadas en el comparativo.
+    var gas250 = Number((gasolinaData[GASTO_CFBC_GASOLINA_VEHICULOS[0]] || {})[String(s)] || 0);
+    var gas2019 = Number((gasolinaData[GASTO_CFBC_GASOLINA_VEHICULOS[1]] || {})[String(s)] || 0);
+    total.gasolinaTransit250 += gas250;
+    total.gasolinaTransit2019 += gas2019;
+    total.total += gas250 + gas2019;
   });
-  return encontrado ? total : null;
+  if(!encontrado) return null;
+  if(!rutasActivas.length && total.gasolinaTransit250 === 0 && total.gasolinaTransit2019 === 0) return null;
+  return total;
 }
 
 function gastoCfbcParaSemanas(semSet, tiendaSet){
@@ -8175,15 +8197,17 @@ function celdaGastoCfbc(valor){
 
 function celdasGastoCfbcDesglose(desglose){
   if(!gastoCfbcExpandido()) return '';
-  if(!desglose) return '<td>—</td><td>—</td><td>—</td><td>—</td>';
+  if(!desglose) return '<td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>';
   return '<td>$'+fmt(desglose.nomina)+'</td>'
     +'<td>$'+fmt(desglose.casetas)+'</td>'
     +'<td>$'+fmt(desglose.comida)+'</td>'
-    +'<td>$'+fmt(desglose.otros)+'</td>';
+    +'<td>$'+fmt(desglose.otros)+'</td>'
+    +'<td>$'+fmt(desglose.gasolinaTransit250)+'</td>'
+    +'<td>$'+fmt(desglose.gasolinaTransit2019)+'</td>';
 }
 
 function celdasGastoCfbcDesgloseVacias(){
-  return gastoCfbcExpandido() ? '<td>—</td><td>—</td><td>—</td><td>—</td>' : '';
+  return gastoCfbcExpandido() ? '<td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>' : '';
 }
 
 function nombreArchivoComparativo(modo){
@@ -8491,7 +8515,7 @@ function renderComparativo(){
     +'<th style="text-align:left;min-width:160px">Nivel</th>'
     +'<th>U. Vendidas</th><th>Venta WMX</th>'
     +'<th class="comp-gasto-cfbc-toggle" onclick="toggleGastoCfbc()" title="Mostrar u ocultar desglose">Gasto CFBC</th>'
-    +(gastoCfbcExpandido()?'<th>Nómina</th><th>Casetas</th><th>Comida</th><th>Otros</th>':'')
+    +(gastoCfbcExpandido()?'<th>Nómina</th><th>Casetas</th><th>Comida</th><th>Otros</th><th>FORD / TRANSIT 250 / 2020</th><th>FORD / TRANSIT / 2019</th>':'')
     +'<th>Merma U</th><th>Merma $</th><th>Embarque / Facturado</th>'
     +'<th>% Merma</th><th>vs Ant.</th></tr>';
 
