@@ -1195,7 +1195,7 @@ function updateHeader(){
   var semNum = state.semana > 9999 ? state.semana%100 : state.semana;
   var semAnio = state.semana > 9999 ? Math.floor(state.semana/100) : '';
   document.getElementById('hdrSem').textContent     = (semAnio ? semAnio+' · ' : '')+'Semana '+String(semNum).padStart(2,'0');
-  document.getElementById('projTitle').textContent  = 'Proyección Semana '+(semNum+1);
+  document.getElementById('projTitle').textContent  = 'Proyección Semana '+(semAnio && semNum >= _isoWeeksInYear(semAnio) ? 1 : semNum+1);
 }
 
 function getSemanasActivas(){
@@ -3420,6 +3420,94 @@ function _getProgramadoTotalsForPivot(pivot) {
   return totals;
 }
 
+/* ── Semanas programadas y cambio de año ──
+   La semana programada se guarda como un consecutivo sin año que arranca en
+   2026: 1..53 son de 2026, 54 es la semana 1 de 2027, 55 la 2, etc. Ese
+   consecutivo es el que vive en memoria y en Neon (no se migra nada); aquí se
+   traduce a semana/año solo para mostrar, comparar y calcular fechas. */
+var _SEM_BASE_YEAR = 2026;
+
+function _isoWeeksInYear(year) {
+  var jan1 = new Date(year, 0, 1).getDay();
+  var leap = new Date(year, 1, 29).getMonth() === 1;
+  return jan1 === 4 || (leap && jan1 === 3) ? 53 : 52;
+}
+
+/* (año, semana) → consecutivo. NaN si es anterior a 2026 o la semana no es válida. */
+function _semSerialFromParts(year, week) {
+  /* Fechas de enero que aún son de la última semana del año anterior. */
+  if(week === 53 && _isoWeeksInYear(year) < 53) year--;
+  if(!(week >= 1) || week > _isoWeeksInYear(year) || year < _SEM_BASE_YEAR) return NaN;
+  var serial = week;
+  for(var y = _SEM_BASE_YEAR; y < year; y++) serial += _isoWeeksInYear(y);
+  return serial;
+}
+
+/* Acepta el consecutivo (54) o la semana con año de DATA (202701). */
+function _semSerial(value) {
+  var n = parseInt(String(value === null || value === undefined ? '' : value).trim(), 10);
+  if(isNaN(n)) return NaN;
+  return n > 9999 ? _semSerialFromParts(Math.floor(n / 100), n % 100) : n;
+}
+
+function _semParts(value) {
+  var week = _semSerial(value);
+  if(!(week >= 1)) return null;
+  var year = _SEM_BASE_YEAR;
+  while(week > _isoWeeksInYear(year)) { week -= _isoWeeksInYear(year); year++; }
+  return { year: year, week: week };
+}
+
+/* Lo que ve el usuario: 53 → "53", 54 → "1" */
+function _semLabel(value) {
+  var parts = _semParts(value);
+  return parts ? String(parts.week) : String(value === null || value === undefined ? '' : value);
+}
+
+/* Con año, para cuando el número solo podría confundirse: 54 → "1 (2027)" */
+function _semLabelFull(value) {
+  var parts = _semParts(value);
+  return parts && parts.year !== _SEM_BASE_YEAR ? parts.week + ' (' + parts.year + ')' : _semLabel(value);
+}
+
+/* Los inputs de captura muestran el número de semana y guardan el consecutivo
+   en data-sem, porque "1" por sí solo no dice de qué año es. */
+function _setSemInput(el, value) {
+  var sem = String(value === null || value === undefined ? '' : value).trim();
+  el.value = _semLabel(sem);
+  el.setAttribute('data-sem', sem);
+}
+
+function _getSemInput(el) {
+  return el ? String(el.getAttribute('data-sem') || '').trim() : '';
+}
+
+/* Lo que teclea el usuario: "1", "1 (2027)", "1/2027" o "202701". Sin año se
+   toma la semana con ese número más cercana a refSerial. Devuelve '' si no es válida. */
+function _semFromUserInput(text, refSerial) {
+  var str = String(text || '').trim();
+  var m = /^(\d{1,2})\s*[\(\/\- ]\s*(20\d{2})\s*\)?$/.exec(str);
+  var serial = NaN;
+  if(m) {
+    serial = _semSerialFromParts(parseInt(m[2], 10), parseInt(m[1], 10));
+  } else if(/^20\d{4}$/.test(str)) {
+    serial = _semSerial(str);
+  } else if(/^\d{1,3}$/.test(str)) {
+    var n = parseInt(str, 10);
+    if(n > 53) {
+      serial = n;
+    } else if(n >= 1) {
+      var ref = _semParts(refSerial) || { year: _SEM_BASE_YEAR };
+      for(var y = Math.max(_SEM_BASE_YEAR, ref.year - 1); y <= ref.year + 1; y++) {
+        if(n > _isoWeeksInYear(y)) continue;
+        var candidate = _semSerialFromParts(y, n);
+        if(isNaN(serial) || Math.abs(candidate - refSerial) < Math.abs(serial - refSerial)) serial = candidate;
+      }
+    }
+  }
+  return isNaN(serial) ? '' : String(serial);
+}
+
 /* ── Helper: obtener filas programado guardadas para un (prod, tienda) ── */
 function _getSavedProgramadoRows(r1Key, r2Key) {
   if(!window._captureProjections) return [];
@@ -3604,21 +3692,21 @@ window.duplicateLastProgrammedWeek = function() {
 
   var defaultSourceWeek = weeks[weeks.length - 1];
   var sourceInput = window.prompt(
-    '¿Qué semana quieres duplicar?\nSemanas disponibles: ' + weeks.join(', '),
-    defaultSourceWeek
+    '¿Qué semana quieres duplicar?\nSemanas disponibles: ' + weeks.map(_semLabel).join(', '),
+    _semLabel(defaultSourceWeek)
   );
   if (sourceInput === null) return;
-  var sourceWeek = String(sourceInput).trim();
+  var sourceWeek = _semFromUserInput(sourceInput, _semSerial(defaultSourceWeek));
   if (!sourceWeek || !availableWeeks[sourceWeek]) {
-    alert('La semana ' + sourceWeek + ' no tiene Programado guardado.');
+    alert('La semana ' + (_semLabel(sourceWeek) || sourceInput) + ' no tiene Programado guardado.');
     return;
   }
 
   var sourceNumber = parseInt(sourceWeek, 10);
-  var defaultTargetWeek = Number.isFinite(sourceNumber) ? String(sourceNumber + 1) : '';
+  var defaultTargetWeek = Number.isFinite(sourceNumber) ? _semLabel(sourceNumber + 1) : '';
   var targetInput = window.prompt('¿En qué semana quieres programarlo?', defaultTargetWeek);
   if (targetInput === null) return;
-  var nextWeek = String(targetInput).trim();
+  var nextWeek = _semFromUserInput(targetInput, sourceNumber + 1);
   if (!nextWeek || !Number.isFinite(parseInt(nextWeek, 10))) {
     alert('La semana destino no es válida.');
     return;
@@ -3635,11 +3723,11 @@ window.duplicateLastProgrammedWeek = function() {
     });
   });
   if (!savedRows.length) {
-    alert('No se encontraron datos para la semana ' + sourceWeek + '.');
+    alert('No se encontraron datos para la semana ' + _semLabel(sourceWeek) + '.');
     return;
   }
 
-  if (!confirm('¿Duplicar la semana ' + sourceWeek + ' como semana ' + nextWeek + '?')) return;
+  if (!confirm('¿Duplicar la semana ' + _semLabel(sourceWeek) + ' como semana ' + _semLabel(nextWeek) + '?')) return;
 
   var duplicatedCount = 0;
   var skippedCount = 0;
@@ -3666,7 +3754,7 @@ window.duplicateLastProgrammedWeek = function() {
   });
 
   if (!duplicatedCount) {
-    alert('La semana ' + nextWeek + ' ya está programada para las combinaciones seleccionadas.');
+    alert('La semana ' + _semLabel(nextWeek) + ' ya está programada para las combinaciones seleccionadas.');
     return;
   }
 
@@ -3678,7 +3766,7 @@ window.duplicateLastProgrammedWeek = function() {
   }
   window._skipCaptureSaveOnce = true;
   renderResumen();
-  alert('Se duplicaron ' + duplicatedCount + ' combinación(es) de la semana ' + sourceWeek + ' a la semana ' + nextWeek + (skippedCount ? '. Algunas ya existían y se omitieron.' : '.'));
+  alert('Se duplicaron ' + duplicatedCount + ' combinación(es) de la semana ' + _semLabel(sourceWeek) + ' a la semana ' + _semLabel(nextWeek) + (skippedCount ? '. Algunas ya existían y se omitieron.' : '.'));
 };
 
 function _deleteRowFromNeon(mode, prod, tienda, sem) {
@@ -4034,7 +4122,7 @@ function _showDeleteWeekDialog() {
     sems.forEach(function(s) {
       optionsHtml += '<label style="display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:6px;cursor:pointer;transition:background .15s;" onmouseover="this.style.background=\'#f0f4fa\'" onmouseout="this.style.background=\'\'">'
         + '<input type="radio" name="_delWeekOpt" value="' + s + '" style="accent-color:#c62828;width:16px;height:16px;">'
-        + '<span style="font-size:14px;font-weight:600;color:#1a3a5c;">Semana ' + s + '</span>'
+        + '<span style="font-size:14px;font-weight:600;color:#1a3a5c;">Semana ' + _semLabelFull(s) + '</span>'
         + '</label>';
     });
     optionsHtml += '<hr style="border:none;border-top:1px solid #e0e0e0;margin:10px 0;">'
@@ -4080,7 +4168,7 @@ function _confirmDeleteWeek() {
       if (typeof renderResumen === 'function') renderResumen();
     }
   } else {
-    if (confirm('¿Borrar la captura de la Semana ' + val + ' para todos los usuarios?')) {
+    if (confirm('¿Borrar la captura de la Semana ' + _semLabelFull(val) + ' para todos los usuarios?')) {
       _clearWeekFromCapture(val);
     }
   }
@@ -4110,7 +4198,7 @@ function _guardarCaptura(r1i, r2i, rowIndex) {
   var targetWi = parseInt(rowIndex, 10);
   if(isNaN(targetWi) || targetWi < 0 || targetWi >= wi) targetWi = wi - 1;
   var semEl = document.getElementById('csem_' + r1i + '_' + r2i + '_' + targetWi);
-  var semVal = semEl ? String(semEl.value || '').trim() : '';
+  var semVal = _getSemInput(semEl);
   var values = [];
   for(var ci=0; ci<nCols; ci++){
     var inp = document.getElementById((modeKey === 'sem' ? 'ci_' : 'cin_') + r1i + '_' + r2i + '_' + targetWi + '_' + ci);
@@ -4129,7 +4217,7 @@ function _guardarCaptura(r1i, r2i, rowIndex) {
       return String(row.sem || '').trim() === semVal;
     });
     if(alreadySaved) {
-      alert('La semana ' + semVal + ' ya esta programada. Usa el lapiz para editarla.');
+      alert('La semana ' + _semLabel(semVal) + ' ya esta programada. Usa el lapiz para editarla.');
       return;
     }
   }
@@ -4366,7 +4454,7 @@ window.refreshProgramadoVisibilityMenu = function() {
   var weeks = _getProgramadoWeekList(), hidden = _getHiddenProgramadoWeeks();
   var html = '<div style="font-size:11px;font-weight:700;color:#7c4a03;padding:3px 5px 7px;border-bottom:1px solid #f1e3a3;margin-bottom:4px">Mostrar semanas programadas</div>';
   if(!weeks.length) html += '<div style="font-size:11px;color:#64748b;padding:5px">No hay semanas programadas</div>';
-  weeks.forEach(function(sem){ html += '<label style="display:flex;align-items:center;gap:7px;padding:5px;font-size:12px;color:#334155;cursor:pointer"><input type="checkbox" '+(hidden.indexOf(sem) === -1 ? 'checked' : '')+' onchange="window.toggleProgramadoWeek(\''+sem+'\')" style="accent-color:#d97706"><span>Semana '+sem+'</span></label>'; });
+  weeks.forEach(function(sem){ html += '<label style="display:flex;align-items:center;gap:7px;padding:5px;font-size:12px;color:#334155;cursor:pointer"><input type="checkbox" '+(hidden.indexOf(sem) === -1 ? 'checked' : '')+' onchange="window.toggleProgramadoWeek(\''+sem+'\')" style="accent-color:#d97706"><span>Semana '+_semLabel(sem)+'</span></label>'; });
   menu.innerHTML = html;
 };
 window.toggleProgramadoVisibilityMenu = function(event) { if(event) event.stopPropagation(); var menu = document.getElementById('programadoVisibilityMenu'); if(!menu) return; window.refreshProgramadoVisibilityMenu(); menu.style.display = menu.style.display === 'block' ? 'none' : 'block'; };
@@ -4442,15 +4530,15 @@ function _addGlobalCaptureDraftWeek() {
     newWeek = String(next);
   }
 
-  var input = window.prompt("Ingrese el número de la semana a agregar:", newWeek);
+  var input = window.prompt("Ingrese el número de la semana a agregar:", _semLabel(newWeek));
   if (input === null) return;
-  var requestedWeek = String(input).trim();
+  var requestedWeek = _semFromUserInput(input, next);
   if (!requestedWeek || isNaN(parseInt(requestedWeek, 10))) {
     alert("Número de semana inválido.");
     return;
   }
   if (weeks.indexOf(requestedWeek) !== -1) {
-    alert("La semana " + requestedWeek + " ya existe.");
+    alert("La semana " + _semLabel(requestedWeek) + " ya existe.");
     return;
   }
   
@@ -4507,7 +4595,7 @@ function _collectCaptureRowsFromBlock(b, modeKey) {
         var inp = document.getElementById('ci_'+b.i1+'_'+b.r2i+'_'+wi+'_'+gi);
         vals.push(inp ? String(inp.value||'') : '');
       }
-      rows.push({ sem: semEl ? String(semEl.value||'') : '', values: vals, hidden: hidden, saved: false });
+      rows.push({ sem: _getSemInput(semEl), values: vals, hidden: hidden, saved: false });
       wi++;
     }
   } else {
@@ -4522,7 +4610,7 @@ function _collectCaptureRowsFromBlock(b, modeKey) {
         var inp2 = document.getElementById('cin_'+b.i1+'_'+b.r2i+'_'+ri+'_'+ci);
         vals2.push(inp2 ? String(inp2.value||'') : '');
       }
-      rows.push({ sem: semEl2 ? String(semEl2.value||'') : '', values: vals2, hidden: hidden2, saved: false });
+      rows.push({ sem: _getSemInput(semEl2), values: vals2, hidden: hidden2, saved: false });
       ri++;
     }
   }
@@ -4595,14 +4683,14 @@ function _exportCaptureToCSV(modeKey, subColLabels) {
     return;
   }
 
-  var semanas = Object.keys(bySemana).sort();
+  var semanas = Object.keys(bySemana).sort(function(a,b){ return (parseInt(a,10)||0) - (parseInt(b,10)||0); });
 
   function buildAndDownloadExcel() {
     var wb = XLSX.utils.book_new();
 
     semanas.forEach(function(sem) {
       var ws_data = [];
-      ws_data.push(['Cronograma entregas semana ' + sem]);
+      ws_data.push(['Cronograma entregas semana ' + _semLabel(sem)]);
       ws_data.push(['Ruta', 'Tienda', 'Dia/Periodo'].concat(productosOrden));
 
       var tiendas = Object.keys(bySemana[sem]).sort();
@@ -4633,7 +4721,7 @@ function _exportCaptureToCSV(modeKey, subColLabels) {
       }
 
       // Evitar caracteres inválidos en el nombre de la hoja (max 31 chars)
-      var sheetName = ("Semana " + sem).replace(/[\\\/\?\*\[\]]/g, '').substring(0, 31);
+      var sheetName = ("Semana " + (wb.SheetNames.indexOf("Semana " + _semLabel(sem)) >= 0 ? _semLabelFull(sem) : _semLabel(sem))).replace(/[\\\/\?\*\[\]]/g, '').substring(0, 31);
       XLSX.utils.book_append_sheet(wb, ws, sheetName);
     });
 
@@ -4759,7 +4847,7 @@ function restoreCaptureProjections() {
       }
       visibleRows.forEach(function(row, ri) {
         var semEl = document.getElementById('csem_'+b.i1+'_'+b.r2i+'_'+ri);
-        if(semEl) semEl.value = row.sem || '';
+        if(semEl) _setSemInput(semEl, row.sem || '');
         for(var gi=0; gi<(b.ngr||0); gi++){
           var inp = document.getElementById('ci_'+b.i1+'_'+b.r2i+'_'+ri+'_'+gi);
           if(!inp) continue;
@@ -4778,7 +4866,7 @@ function restoreCaptureProjections() {
       }
       visibleRows.forEach(function(row, ri) {
         var semEl = document.getElementById('csem_'+b.i1+'_'+b.r2i+'_'+ri);
-        if(semEl) semEl.value = row.sem || '';
+        if(semEl) _setSemInput(semEl, row.sem || '');
         for(var ci=0; ci<(b.ncols||0); ci++){
           var inp = document.getElementById('cin_'+b.i1+'_'+b.r2i+'_'+ri+'_'+ci);
           if(!inp) continue;
@@ -4952,8 +5040,8 @@ function collectResumenPivot(mode){
   };
 }
 function _getMaxGlobalWeek() {
-      var globalMaxSem = DATA.semanas && DATA.semanas.length ? Math.max.apply(null, DATA.semanas.map(function(s){ return parseInt(s, 10); })) : 0;
-  return globalMaxSem > 9999 ? globalMaxSem % 100 : globalMaxSem;
+      var globalMaxSem = DATA.semanas && DATA.semanas.length ? Math.max.apply(null, DATA.semanas.map(function(s){ return _semSerial(s) || 0; })) : 0;
+  return globalMaxSem;
 }
 
 function _getBaseNextSemanaProyeccion() {
@@ -4972,9 +5060,8 @@ function _getMaxCapturedSemanaProyeccion() {
       if(!row || (!row.saved && row.hidden)) return;
       var semRaw = String(row.sem || '').trim();
       if(!row.saved && _isCaptureDraftWeekRemoved(modeKey, semRaw)) return;
-      var sem = parseInt(semRaw, 10);
+      var sem = _semSerial(semRaw);
       if(isNaN(sem)) return;
-      if(sem > 9999) sem = sem % 100;
       if(sem > maxW) maxW = sem;
     });
   });
@@ -5055,7 +5142,8 @@ function _resumenAnalysisWeekParts(value){
     year = 2000 + (parseInt(digits.slice(0,2),10) || (year % 100));
     week = parseInt(digits.slice(2),10) || 0;
   } else {
-    week = parseInt(digits,10) || 0;
+    var semParts = _semParts(digits);
+    if(semParts) return semParts;
   }
   return {year:year, week:week};
 }
@@ -5075,14 +5163,15 @@ function _resumenAnalysisProgramadoSource(weeks, tiendas, productos){
   var weekByNumber = {};
   weeks.forEach(function(week){
     var parts = _resumenAnalysisWeekParts(week);
-    if(parts.week) weekByNumber[parts.week] = week;
+    if(parts.week) weekByNumber[parts.year * 100 + parts.week] = week;
   });
   tiendas.forEach(function(store){
     productos.forEach(function(product){
       var entry = captureStore[_captureProjStoreKey(product, store)];
       ((entry && entry.rows) || []).forEach(function(row){
         if(!row || !row.saved || !_isProgramadoWeekVisible(row.sem)) return;
-        var weekKey = weekByNumber[_resumenAnalysisWeekParts(row.sem).week];
+        var rowParts = _resumenAnalysisWeekParts(row.sem);
+        var weekKey = weekByNumber[rowParts.year * 100 + rowParts.week];
         if(!weekKey) return;
         (row.values || []).forEach(function(rawValue,index){
           var value = Number(rawValue) || 0;
@@ -6732,7 +6821,7 @@ function renderResumen(){
       /* Poner semana automática si el input está vacío */
       var semEl = document.getElementById('csem_'+r1i+'_'+r2i+'_'+wi);
       if(semEl && !semEl.value && window._nextSemanaProyeccion){
-        semEl.value = window._nextSemanaProyeccion;
+        _setSemInput(semEl, window._nextSemanaProyeccion);
       }
       tr.style.display = '';
       tr.setAttribute('data-capture-revealed', '1');
@@ -6746,7 +6835,7 @@ function renderResumen(){
       if(!tr || tr.style.display === 'none') return;
       /* Limpiar inputs de semana y valores antes de ocultar */
       var semEl = document.getElementById('csem_'+r1i+'_'+r2i+'_'+wi);
-      if(semEl) semEl.value = '';
+      if(semEl) _setSemInput(semEl, '');
       for(var gi=0; gi<(ngr||0); gi++){
         var inp = document.getElementById('ci_'+r1i+'_'+r2i+'_'+wi+'_'+gi);
         if(inp) inp.value = '';
@@ -6774,7 +6863,7 @@ function renderResumen(){
       var td1 = document.createElement('td');
       td1.setAttribute('data-group', id1);
       td1.style.cssText = 'position:static;background:'+bg+';padding:3px 6px;white-space:nowrap;font-size:14px;font-weight:600;color:#1565c0;border-right:1px solid #e0e6f0;text-align:left;vertical-align:middle';
-      td1.innerHTML = '<span style="font-size:13px;font-weight:bold;color:#1565c0">Capture SEM</span><input type="text" id="csem_'+r1i+'_'+r2i+'_'+wi+'" value="'+(window._nextSemanaProyeccion||'')+'" readonly style="width:30px;border:none;background:transparent;color:#0a2a4a;font-size:15px;font-weight:900;text-align:center;outline:none;cursor:default;margin-left:4px;"><button type="button" title="Eliminar fila" onclick="window.removeCaptureSemRow('+r1i+','+r2i+','+wi+','+ngr+')" style="margin-left:6px;font-size:11px;font-weight:bold;background:#c62828;color:#fff;border:none;border-radius:3px;padding:1px 5px;cursor:pointer;vertical-align:middle">×</button>';
+      td1.innerHTML = '<span style="font-size:13px;font-weight:bold;color:#1565c0">Capture SEM</span><input type="text" id="csem_'+r1i+'_'+r2i+'_'+wi+'" value="'+_semLabel(window._nextSemanaProyeccion||'')+'" data-sem="'+(window._nextSemanaProyeccion||'')+'" readonly style="width:30px;border:none;background:transparent;color:#0a2a4a;font-size:15px;font-weight:900;text-align:center;outline:none;cursor:default;margin-left:4px;"><button type="button" title="Eliminar fila" onclick="window.removeCaptureSemRow('+r1i+','+r2i+','+wi+','+ngr+')" style="margin-left:6px;font-size:11px;font-weight:bold;background:#c62828;color:#fff;border:none;border-radius:3px;padding:1px 5px;cursor:pointer;vertical-align:middle">×</button>';
       tr.appendChild(td1);
       /* Inputs por día */
       dayGroups.forEach(function(group, gi){
@@ -6860,7 +6949,7 @@ function renderResumen(){
         blocks.forEach(function(b){
           window.revealCaptureSemRow(b.i1, b.r2i, visibleInitial);
           var semEl = document.getElementById('csem_'+b.i1+'_'+b.r2i+'_'+visibleInitial);
-          if(semEl) semEl.value = window._nextSemanaProyeccion || '';
+          if(semEl) _setSemInput(semEl, window._nextSemanaProyeccion || '');
         });
         /* Incrementar semana para la siguiente */
         if(window._nextSemanaProyeccion){
@@ -6881,7 +6970,7 @@ function renderResumen(){
         while(document.getElementById('csem_'+b.i1+'_'+b.r2i+'_'+wi)) wi++;
         var lastWi = wi - 1;
         var semInput = document.getElementById('csem_'+b.i1+'_'+b.r2i+'_'+lastWi);
-        if(semInput) semInput.value = window._nextSemanaProyeccion || '';
+        if(semInput) _setSemInput(semInput, window._nextSemanaProyeccion || '');
       });
       /* Incrementar para la siguiente */
       if(window._nextSemanaProyeccion){
@@ -7047,7 +7136,7 @@ function renderResumen(){
 
           pRow += '<td data-group="'+id1+'" style="position:static;background:'+progBg+';padding:3px 6px;white-space:nowrap;'+
             'font-size:15px;font-weight:600;color:#e65100;border-right:1px solid #e0e6f0;text-align:left">Programado '+
-            '<span style="font-size:13px;font-weight:bold;color:#333;background:#ffe082;border-radius:3px;padding:1px 5px">'+(progRow.sem || '')+'</span>'+
+            '<span style="font-size:13px;font-weight:bold;color:#333;background:#ffe082;border-radius:3px;padding:1px 5px">'+_semLabel(progRow.sem || '')+'</span>'+
             '<button type="button" onclick="_deleteProgramadoRow(\''+r1Key+'\',\''+r2Key+'\','+progIdx+',\'sem\',\''+(progRow.sem || '')+'\')" class="ml-2 text-red-400 hover:text-red-600 hover:bg-red-50 rounded p-1 transition-colors outline-none"><i class="fa-solid fa-trash" style="font-size:11px; color:#ef4444;"></i></button>'+
             '</td>';
 
@@ -7073,11 +7162,12 @@ function _getDateKeyFromSemDay(sem, dayStr) {
     var weekNum = parseInt(sem, 10);
     // Las semanas seleccionadas normalmente vienen como YYYYWW (202628),
     // mientras que el mapa compara contra el número corto (28).
-    if (weekNum > 99) weekNum = weekNum % 100;
+    // Si la semana trae año debe coincidir completa, para no confundir la
+    // semana 1 de 2027 con la 1 de 2026.
     var map = DATA.semana_to_week_starts;
     var mondayStr = null;
     for (var k in map) {
-        if (map[k] % 100 === weekNum) {
+        if (weekNum > 9999 && map[k] > 9999 ? Number(map[k]) === weekNum : map[k] % 100 === weekNum % 100) {
             mondayStr = k;
             break;
         }
@@ -7351,7 +7441,7 @@ function _getDateKeyFromSemDay(sem, dayStr) {
               /* Values cell: Capture SEM en todas las filas */
               capRow += '<td data-group="'+id1+'" style="position:static;background:'+capBg+';padding:3px 6px;white-space:nowrap;font-size:14px;font-weight:600;color:#1565c0;border-right:1px solid #e0e6f0;text-align:left;vertical-align:middle">';
               capRow += '<span style="font-size:12px;color:#1565c0">Capture SEM</span>';
-              capRow += '<input type="text" id="csem_'+i1+'_'+r2i+'_'+wi+'" value="'+(window._nextSemanaProyeccion||'')+'" readonly style="width:30px;border:none;background:transparent;color:#0a2a4a;font-size:15px;font-weight:900;text-align:center;outline:none;cursor:default;margin-left:4px;">';
+              capRow += '<input type="text" id="csem_'+i1+'_'+r2i+'_'+wi+'" value="'+_semLabel(window._nextSemanaProyeccion||'')+'" data-sem="'+(window._nextSemanaProyeccion||'')+'" readonly style="width:30px;border:none;background:transparent;color:#0a2a4a;font-size:15px;font-weight:900;text-align:center;outline:none;cursor:default;margin-left:4px;">';
               capRow += '</td>';
               dayGroups.forEach(function(group, gi){
                 /* Siempre mostrar input, independientemente de si hay dato */
@@ -7426,7 +7516,7 @@ function _getDateKeyFromSemDay(sem, dayStr) {
 
     programadoSemKeys.forEach(function(semKey, programadoIndex){
       var programadoRow = '<tr class="pivot-total" style="background:#fefce8 !important;color:#000">';
-      programadoRow += '<td style="position:static;background:#fefce8 !important;padding:3px 8px;font-size:15px;font-weight:normal;color:#e65100 !important">Sum of Programado<div style="font-size:15px;font-weight:bold;margin-top:2px;color:#e65100 !important">'+semKey+'</div></td>';
+      programadoRow += '<td style="position:static;background:#fefce8 !important;padding:3px 8px;font-size:15px;font-weight:normal;color:#e65100 !important">Sum of Programado<div style="font-size:15px;font-weight:bold;margin-top:2px;color:#e65100 !important">'+_semLabel(semKey)+'</div></td>';
       dayGroups.forEach(function(group, gi){
         var value = programadoTotalsSem[semKey][gi] || 0;
         programadoRow += '<td style="font-size:14px;position:static;background:#fefce8 !important;color:#b45309 !important;text-align:right;width:68px;min-width:68px;max-width:68px;padding:3px 8px;vertical-align:middle">'+(value ? fmt(value) : '')+'</td>';
@@ -7641,7 +7731,7 @@ function _getDateKeyFromSemDay(sem, dayStr) {
     if(!tr || tr.style.display === 'none') return;
     /* Limpiar inputs antes de ocultar */
     var semEl = document.getElementById('csem_'+r1i+'_'+r2i+'_'+rowi);
-    if(semEl) semEl.value = '';
+    if(semEl) _setSemInput(semEl, '');
     for(var ci=0; ci<(ncols||0); ci++){
       var inp = document.getElementById('cin_'+r1i+'_'+r2i+'_'+rowi+'_'+ci);
       if(inp) inp.value = '';
@@ -7669,7 +7759,7 @@ function _getDateKeyFromSemDay(sem, dayStr) {
     var td1 = document.createElement('td');
     td1.setAttribute('data-group', tr.getAttribute('data-group'));
     td1.style.cssText = 'background:'+bg+';padding:3px 6px;white-space:nowrap;font-size:14px;font-weight:600;color:#1565c0;border-right:1px solid #e0e6f0;text-align:left;vertical-align:middle';
-    td1.innerHTML = '<span style="font-size:13px;font-weight:bold;color:#1565c0">Capture SEM</span><input type="text" id="csem_'+r1i+'_'+r2i+'_'+rowi+'" value="'+(window._nextSemanaProyeccion||'')+'" readonly style="width:30px;border:none;background:transparent;color:#0a2a4a;font-size:15px;font-weight:900;text-align:center;outline:none;cursor:default;margin-left:4px;"><button type="button" title="Eliminar fila" onclick="window.removeCaptureNormalRow('+r1i+','+r2i+','+rowi+','+ncols+')" style="margin-left:6px;font-size:11px;font-weight:bold;background:#c62828;color:#fff;border:none;border-radius:3px;padding:1px 5px;cursor:pointer;vertical-align:middle">×</button>';
+    td1.innerHTML = '<span style="font-size:13px;font-weight:bold;color:#1565c0">Capture SEM</span><input type="text" id="csem_'+r1i+'_'+r2i+'_'+rowi+'" value="'+_semLabel(window._nextSemanaProyeccion||'')+'" data-sem="'+(window._nextSemanaProyeccion||'')+'" readonly style="width:30px;border:none;background:transparent;color:#0a2a4a;font-size:15px;font-weight:900;text-align:center;outline:none;cursor:default;margin-left:4px;"><button type="button" title="Eliminar fila" onclick="window.removeCaptureNormalRow('+r1i+','+r2i+','+rowi+','+ncols+')" style="margin-left:6px;font-size:11px;font-weight:bold;background:#c62828;color:#fff;border:none;border-radius:3px;padding:1px 5px;cursor:pointer;vertical-align:middle">×</button>';
     tr.appendChild(td1);
     for(var ci=0; ci<ncols; ci++){
       var td = document.createElement('td');
@@ -7703,7 +7793,7 @@ function _getDateKeyFromSemDay(sem, dayStr) {
       blocks.forEach(function(b){
         window.revealCaptureNormalRow(b.i1, b.r2i, visibleInitial);
         var semEl = document.getElementById('csem_'+b.i1+'_'+b.r2i+'_'+visibleInitial);
-        if(semEl) semEl.value = window._nextSemanaProyeccion || '';
+        if(semEl) _setSemInput(semEl, window._nextSemanaProyeccion || '');
       });
       /* Incrementar semana para la siguiente */
       if(window._nextSemanaProyeccion){
@@ -7724,7 +7814,7 @@ function _getDateKeyFromSemDay(sem, dayStr) {
       }
       var lastRi = ri - 1;
       var semInput = document.getElementById('csem_'+b.i1+'_'+b.r2i+'_'+lastRi);
-      if(semInput) semInput.value = window._nextSemanaProyeccion || '';
+      if(semInput) _setSemInput(semInput, window._nextSemanaProyeccion || '');
     });
     if(window._nextSemanaProyeccion){
       window._nextSemanaProyeccion = parseInt(window._nextSemanaProyeccion, 10) + 1;
@@ -7858,7 +7948,7 @@ function _getDateKeyFromSemDay(sem, dayStr) {
 
         pRow += '<td data-group="'+id1+'" style="position:static;background:'+progBg+';padding:3px 6px;white-space:nowrap;'+
           'font-size:15px;font-weight:600;color:#e65100;border-right:1px solid #e0e6f0;text-align:left">Programado '+
-          '<span style="font-size:13px;font-weight:bold;color:#333;background:#ffe082;border-radius:3px;padding:1px 5px">'+(progRow.sem || '')+'</span>'+
+          '<span style="font-size:13px;font-weight:bold;color:#333;background:#ffe082;border-radius:3px;padding:1px 5px">'+_semLabel(progRow.sem || '')+'</span>'+
           '<button type="button" onclick="_deleteProgramadoRow(\''+r1Key+'\',\''+r2Key+'\','+progIdx+',\'norm\',\''+(progRow.sem || '')+'\')" class="ml-2 text-red-400 hover:text-red-600 hover:bg-red-50 rounded p-1 transition-colors outline-none"><i class="fa-solid fa-trash" style="font-size:11px; color:#ef4444;"></i></button>'+
           '</td>';
 
@@ -7952,7 +8042,7 @@ function _getDateKeyFromSemDay(sem, dayStr) {
           var capRow2 = '<tr data-group="'+id1+'" data-capture-initial="1" style="display:none;background:'+ncapBg+';border-top:1px dashed #64a8d8">';
           capRow2 += '<td data-group="'+id1+'" style="background:'+ncapBg+';padding:3px 6px;white-space:nowrap;font-size:14px;font-weight:600;color:#1565c0;border-right:1px solid #e0e6f0;text-align:left;vertical-align:middle">';
           capRow2 += '<span style="font-size:12px;color:#1565c0">Capture SEM</span>';
-          capRow2 += '<input type="text" id="csem_'+i1+'_'+r2i+'_0" value="'+(window._nextSemanaProyeccion||'')+'" readonly style="width:30px;border:none;background:transparent;color:#0a2a4a;font-size:15px;font-weight:900;text-align:center;outline:none;cursor:default;margin-left:4px;">';
+          capRow2 += '<input type="text" id="csem_'+i1+'_'+r2i+'_0" value="'+_semLabel(window._nextSemanaProyeccion||'')+'" data-sem="'+(window._nextSemanaProyeccion||'')+'" readonly style="width:30px;border:none;background:transparent;color:#0a2a4a;font-size:15px;font-weight:900;text-align:center;outline:none;cursor:default;margin-left:4px;">';
           capRow2 += '</td>';
           pivot.columns.forEach(function(col, ci){
             var inputId2 = 'cin_'+i1+'_'+r2i+'_0_'+ci;
@@ -8021,7 +8111,7 @@ function _getDateKeyFromSemDay(sem, dayStr) {
 
   programadoSemKeysNorm.forEach(function(semKey){
     var programadoRowNorm = '<tr class="pivot-total font-bold border-t border-amber-300" style="background:#fff4c7;color:#7c4a03">';
-    programadoRowNorm += '<td class="px-3 py-2 border-r border-amber-300 font-bold text-[13px]" style="background:#fff4c7;color:#7c4a03">Sum of Programado<div style="font-size:12px;margin-top:2px">'+semKey+'</div></td>';
+    programadoRowNorm += '<td class="px-3 py-2 border-r border-amber-300 font-bold text-[13px]" style="background:#fff4c7;color:#7c4a03">Sum of Programado<div style="font-size:12px;margin-top:2px">'+_semLabel(semKey)+'</div></td>';
     pivot.columns.forEach(function(col, ci){
       var value = programadoTotalsNorm[semKey][ci] || 0;
       programadoRowNorm += '<td class="text-[13px] text-right px-2 py-2 border-r border-amber-300" style="background:#fff4c7;color:#7c4a03">'+(value ? fmt(value) : '')+'</td>';
@@ -10038,10 +10128,10 @@ window.importGeminiExcel = function(event) {
     window.parseWeek = function(weekStr) {
         var str = String(weekStr || '').trim();
         if (!str) return null;
-        var num = parseInt(str, 10);
-        if (isNaN(num)) return null;
-        var yearMatch = str.match(/20\d{2}/);
-        var year = yearMatch ? parseInt(yearMatch[0], 10) : new Date().getFullYear();
+        var parts = _semParts(str);
+        if (!parts) return null;
+        var num = parts.week;
+        var year = parts.year;
         return { week: num, year: year, key: year + '-W' + (num < 10 ? '0'+num : num) };
     };
 
@@ -10056,7 +10146,7 @@ window.importGeminiExcel = function(event) {
             var row = weeks[key];
             var option = document.createElement('option');
             option.value = key;
-            option.textContent = 'Semana ' + row.week;
+            option.textContent = 'Semana ' + _semLabel(row.year * 100 + row.week);
             select.appendChild(option);
         });
         return rows;

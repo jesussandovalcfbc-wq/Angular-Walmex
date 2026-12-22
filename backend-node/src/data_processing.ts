@@ -323,6 +323,10 @@ export async function cargarDatos(cacheKey = "") {
     const dateObj = parseExcelDate(rawF);
     if (dateObj) {
       anio = dateObj.getFullYear();
+      // El año debe ser el de la semana, no el del calendario: del 1 al 3 de
+      // enero de 2027 todavía es la semana 53 de 2026.
+      if (semNum >= 52 && dateObj.getMonth() === 0) anio--;
+      else if (semNum === 1 && dateObj.getMonth() === 11) anio++;
       fecha = formatDateStr(dateObj);
       fechaYmd = formatDateYMD(dateObj);
     } else if (rawF) {
