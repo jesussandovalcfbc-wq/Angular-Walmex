@@ -2,9 +2,15 @@ import * as XLSX from 'xlsx';
 import * as fs from 'fs';
 import * as path from 'path';
 import { downloadExcelSharepoint, getSharepointFileMeta, downloadViaGraphSharedLink } from './sharepoint';
+import { gastosExternosActivos, normalizar, rutaDesdeTienda, type GastoApp } from './gastos_app';
 
 const CACHE_DIR = path.join(__dirname, '..', '.wa123_cache');
-const CACHE_LATEST = path.join(CACHE_DIR, 'data_latest.json');
+// El caché sin los gastos de la app se guarda aparte: así nunca se mezcla con
+// uno que ya los traía del Excel (se contarían dos veces).
+const SUFIJO_CACHE = gastosExternosActivos() ? '_sin_gastosapp' : '';
+const CACHE_LATEST = path.join(CACHE_DIR, `data_latest${SUFIJO_CACHE}.json`);
+// Desde esta fecha los gastos vienen de la app de choferes; antes, de la hoja Gastos.
+const CORTE_GASTOS_APP = new Date(2026, 5, 29);
 
 export function invalidateDashboardCache(): void {
   try {
@@ -215,7 +221,7 @@ export async function cargarDatos(cacheKey = "") {
   }
   
   if (cacheKey) {
-    const p = path.join(CACHE_DIR, `data_${cacheKey}.json`);
+    const p = path.join(CACHE_DIR, `data_${cacheKey}${SUFIJO_CACHE}.json`);
     if (fs.existsSync(p)) {
       try {
         const d = JSON.parse(fs.readFileSync(p, 'utf-8'));
@@ -244,7 +250,7 @@ export async function cargarDatos(cacheKey = "") {
   const { localPath, cacheKey: downloadedCacheKey } = await downloadExcelSharepoint();
   cacheKey = cacheKey || downloadedCacheKey;
 
-  const dataCacheFile = path.join(CACHE_DIR, `data_${cacheKey}.json`);
+  const dataCacheFile = path.join(CACHE_DIR, `data_${cacheKey}${SUFIJO_CACHE}.json`);
   if (fs.existsSync(dataCacheFile)) {
     try {
       const d = JSON.parse(fs.readFileSync(dataCacheFile, 'utf-8'));
@@ -697,7 +703,7 @@ export async function cargarDatos(cacheKey = "") {
   const gastosOtros: any = {};
   const gastosTipos: string[] = [];
   const gastosSc: string[] = [];
-  const corteReporteGastosApp = new Date(2026, 5, 29);
+  const corteReporteGastosApp = CORTE_GASTOS_APP;
 
   const agregarGasto = (ruta: string, concepto: string, semKey: any, monto: number) => {
     if (!ruta || !concepto || !semKey || monto <= 0) return;
@@ -766,9 +772,9 @@ export async function cargarDatos(cacheKey = "") {
 
   // Desde el 29 de junio de 2026, Otros Gastos se obtiene de REPORTE-GASTOSAPP.
   // Columnas utilizadas: Tienda, Fecha del Gasto, Categoria y Monto.
-  if (wsReporteGastosApp) {
+  // Si están activos los gastos externos se agregan después, en agregarGastosApp.
+  if (wsReporteGastosApp && !gastosExternosActivos()) {
     const appRows = XLSX.utils.sheet_to_json<any[]>(wsReporteGastosApp, { header: 1, raw: true, blankrows: false });
-    const normalizar = (value: any) => String(value || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
     const parseFechaGastoApp = (value: any) => {
       if (typeof value === 'number') {
         const excelDate = new Date(Math.round((value - 25569) * 86400 * 1000));
@@ -800,16 +806,6 @@ export async function cargarDatos(cacheKey = "") {
     const idxAppFechaGasto = appHeaders.indexOf('FECHA DEL GASTO');
     const idxAppCategoria = appHeaders.indexOf('CATEGORIA');
     const idxAppMonto = appHeaders.indexOf('MONTO');
-
-    const rutaDesdeTienda = (value: any) => {
-      const raw = String(value || '').trim();
-      const key = normalizar(raw).replace(/\s+/g, ' ');
-      if (key === 'MEXICALI' || key === 'MXL' || key === 'MXL 1' || key === 'MXL1') return 'MXL 1';
-      if (key === 'RUTA 2000' || key === 'RUTA2000' || key === '2000') return 'Ruta 2000';
-      if (key === 'RUTAS PLAYAS' || key === 'RUTA PLAYAS' || key === 'PLAYAS') return 'Rutas Playas';
-      if (key === 'ENS' || key === 'ENSENADA') return 'ENS';
-      return raw;
-    };
 
     if (idxAppTienda >= 0 && idxAppFechaGasto >= 0 && idxAppCategoria >= 0 && idxAppMonto >= 0) {
       for (let i = 1; i < appRows.length; i++) {
@@ -881,4 +877,39 @@ export async function cargarDatos(cacheKey = "") {
   } catch (e) {}
 
   return resultDict;
+}
+
+/**
+ * Devuelve el tablero con los gastos de la app sumados. No modifica `base`, así
+ * que se puede llamar en cada consulta sin acumular importes.
+ */
+export function agregarGastosApp(base: any, gastos: GastoApp[]): any {
+  const otros: any = structuredClone(base.gastos_otros || {});
+  const tipos: string[] = [...(base.gastos_tipos || [])];
+  const rutas: string[] = [...(base.gastos_sc || [])];
+  const semanas = new Set((base.semanas || []).map(Number));
+
+  for (const g of gastos) {
+    const [anio, mes, dia] = g.fecha.split('-').map(Number) as [number, number, number];
+    const fecha = new Date(anio, mes - 1, dia);
+    if (fecha < CORTE_GASTOS_APP || !(g.monto > 0)) continue;
+    const ruta = rutaDesdeTienda(g.tienda);
+    const categoria = normalizar(g.categoria);
+    if (!ruta || !categoria) continue;
+
+    const iso = getISOWeekInfo(fecha);
+    let semana: any = iso.year * 100 + iso.week;
+    if (!semanas.has(semana)) {
+      const inicio = new Date(fecha);
+      inicio.setDate(inicio.getDate() - inicio.getDay());
+      semana = base.semana_to_week_starts?.[formatDateYMD(inicio)];
+      if (!semana) continue; // aún no hay ventas de esa semana en el tablero
+    }
+
+    if (!rutas.includes(ruta)) rutas.push(ruta);
+    if (!tipos.includes(categoria)) tipos.push(categoria);
+    const porTipo = ((otros[ruta] ??= {})[categoria] ??= {});
+    porTipo[semana] = (porTipo[semana] || 0) + g.monto;
+  }
+  return { ...base, gastos_otros: otros, gastos_tipos: tipos, gastos_sc: rutas };
 }

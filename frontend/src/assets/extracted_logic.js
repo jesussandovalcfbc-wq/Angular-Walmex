@@ -2352,6 +2352,18 @@ function renderGasto(){
   renderGasolina();
 }
 
+// Avisa cuando los gastos de choferes no se pudieron leer: un hueco no es un cero.
+function renderAvisoGastosApp(){
+  var aviso = document.getElementById('avisoGastosApp');
+  if(!aviso) return;
+  var estado = DATA.gastos_app_estado;
+  if(!estado || estado.al_dia){ aviso.style.display = 'none'; return; }
+  aviso.textContent = estado.leido_en
+    ? 'Gastos de choferes sin actualizar. Se muestran los leídos el ' + new Date(estado.leido_en).toLocaleString('es-MX', {dateStyle:'short', timeStyle:'short'})
+    : 'No se pudieron leer los gastos de choferes. Los totales de gasto no los incluyen.';
+  aviso.style.display = 'block';
+}
+
 function renderGasolina(){
   // La tabla debe respetar el mismo filtro global de semanas que el resto de
   // la vista Gasto. Cuando no hay selección, getSemanasActivas() devuelve
@@ -9750,6 +9762,7 @@ window.initWalmexJS = function(dashboardData, databaseData, devolucionesData, da
     DEVOLUCIONES_DATA = devolucionesData;
     DATABASE_URL = databaseApiUrl;
     DATABASE_KEY = databaseClientKey;
+    renderAvisoGastosApp();
     
     var loader = document.getElementById('loader');
     var loaderTxt = loader ? loader.querySelector('.ld-txt') : null;

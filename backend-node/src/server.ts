@@ -18,7 +18,8 @@ import {
   getProgramadoVisibility,
   setProgramadoVisibility
 } from './database';
-import { cargarDatos, cargarGasolina, cargarNomina, invalidateDashboardCache } from './data_processing';
+import { cargarDatos, cargarGasolina, cargarNomina, invalidateDashboardCache, agregarGastosApp } from './data_processing';
+import { gastosExternosActivos, obtenerGastosApp } from './gastos_app';
 import { uploadExcelToSharepoint } from './sharepoint';
 
 const app = express();
@@ -79,11 +80,16 @@ app.put('/api/programado-visibility', async (req, res) => {
   }
 });
 
-app.get('/api/dashboard-data', (req, res) => {
+app.get('/api/dashboard-data', async (req, res) => {
   if (!GLOBAL_DATA) {
     return res.status(503).json({ error: 'Data is still loading. Please try again later.' });
   }
-  res.json(GLOBAL_DATA);
+  if (!gastosExternosActivos()) return res.json(GLOBAL_DATA);
+  const { lectura, alDia } = await obtenerGastosApp();
+  res.json({
+    ...agregarGastosApp(GLOBAL_DATA, lectura?.gastos || []),
+    gastos_app_estado: { al_dia: alDia, leido_en: lectura?.leidoEn || null }
+  });
 });
 
 app.get('/api/facturas-data', async (_req, res) => {

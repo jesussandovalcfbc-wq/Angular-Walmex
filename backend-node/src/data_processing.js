@@ -37,12 +37,19 @@ exports.invalidateDashboardCache = invalidateDashboardCache;
 exports.cargarGasolina = cargarGasolina;
 exports.cargarNomina = cargarNomina;
 exports.cargarDatos = cargarDatos;
+exports.agregarGastosApp = agregarGastosApp;
 const XLSX = __importStar(require("xlsx"));
 const fs = __importStar(require("fs"));
 const path = __importStar(require("path"));
 const sharepoint_1 = require("./sharepoint");
+const gastos_app_1 = require("./gastos_app");
 const CACHE_DIR = path.join(__dirname, '..', '.wa123_cache');
-const CACHE_LATEST = path.join(CACHE_DIR, 'data_latest.json');
+// El caché sin los gastos de la app se guarda aparte: así nunca se mezcla con
+// uno que ya los traía del Excel (se contarían dos veces).
+const SUFIJO_CACHE = (0, gastos_app_1.gastosExternosActivos)() ? '_sin_gastosapp' : '';
+const CACHE_LATEST = path.join(CACHE_DIR, `data_latest${SUFIJO_CACHE}.json`);
+// Desde esta fecha los gastos vienen de la app de choferes; antes, de la hoja Gastos.
+const CORTE_GASTOS_APP = new Date(2026, 5, 29);
 function invalidateDashboardCache() {
     try {
         if (fs.existsSync(CACHE_LATEST))
@@ -244,7 +251,7 @@ async function cargarDatos(cacheKey = "") {
         }
     }
     if (cacheKey) {
-        const p = path.join(CACHE_DIR, `data_${cacheKey}.json`);
+        const p = path.join(CACHE_DIR, `data_${cacheKey}${SUFIJO_CACHE}.json`);
         if (fs.existsSync(p)) {
             try {
                 const d = JSON.parse(fs.readFileSync(p, 'utf-8'));
@@ -275,7 +282,7 @@ async function cargarDatos(cacheKey = "") {
     }
     const { localPath, cacheKey: downloadedCacheKey } = await (0, sharepoint_1.downloadExcelSharepoint)();
     cacheKey = cacheKey || downloadedCacheKey;
-    const dataCacheFile = path.join(CACHE_DIR, `data_${cacheKey}.json`);
+    const dataCacheFile = path.join(CACHE_DIR, `data_${cacheKey}${SUFIJO_CACHE}.json`);
     if (fs.existsSync(dataCacheFile)) {
         try {
             const d = JSON.parse(fs.readFileSync(dataCacheFile, 'utf-8'));
@@ -355,8 +362,10 @@ async function cargarDatos(cacheKey = "") {
             anio = dateObj.getFullYear();
             // El año debe ser el de la semana, no el del calendario: del 1 al 3 de
             // enero de 2027 todavía es la semana 53 de 2026.
-            if (semNum >= 52 && dateObj.getMonth() === 0) anio--;
-            else if (semNum === 1 && dateObj.getMonth() === 11) anio++;
+            if (semNum >= 52 && dateObj.getMonth() === 0)
+                anio--;
+            else if (semNum === 1 && dateObj.getMonth() === 11)
+                anio++;
             fecha = formatDateStr(dateObj);
             fechaYmd = formatDateYMD(dateObj);
         }
@@ -548,8 +557,8 @@ async function cargarDatos(cacheKey = "") {
     // Records are only an intermediate row representation. Release them before
     // building the larger derived tables below.
     records.length = 0;
-    // The SEM column in the source workbook follows ISO week numbering. Use
-    // that canonical value when assigning records from REPORTE-GASTOSAPP. The
+    // The SEM column in the source workbook follows ISO week numbering.  Use
+    // that canonical value when assigning records from REPORTE-GASTOSAPP.  The
     // previous implementation inferred the week only from a Sunday-start map;
     // because that map is built from many store rows, a duplicated or delayed
     // date could overwrite the correct week (which made week 33 disappear).
@@ -558,8 +567,8 @@ async function cargarDatos(cacheKey = "") {
         const isoKey = iso.year * 100 + iso.week;
         if (semanas.includes(isoKey))
             return isoKey;
-        // Keep a fallback for historical/non-ISO rows that may still exist in
-        // the workbook.
+        // Keep a fallback for historical/non-ISO rows that may still exist in the
+        // workbook.
         const wStart = new Date(dateObj);
         wStart.setDate(wStart.getDate() - wStart.getDay());
         return weekStartsToSemana[formatDateYMD(wStart)] || null;
@@ -753,7 +762,7 @@ async function cargarDatos(cacheKey = "") {
     const gastosOtros = {};
     const gastosTipos = [];
     const gastosSc = [];
-    const corteReporteGastosApp = new Date(2026, 5, 29);
+    const corteReporteGastosApp = CORTE_GASTOS_APP;
     const agregarGasto = (ruta, concepto, semKey, monto) => {
         if (!ruta || !concepto || !semKey || monto <= 0)
             return;
@@ -830,9 +839,9 @@ async function cargarDatos(cacheKey = "") {
     }
     // Desde el 29 de junio de 2026, Otros Gastos se obtiene de REPORTE-GASTOSAPP.
     // Columnas utilizadas: Tienda, Fecha del Gasto, Categoria y Monto.
-    if (wsReporteGastosApp) {
+    // Si están activos los gastos externos se agregan después, en agregarGastosApp.
+    if (wsReporteGastosApp && !(0, gastos_app_1.gastosExternosActivos)()) {
         const appRows = XLSX.utils.sheet_to_json(wsReporteGastosApp, { header: 1, raw: true, blankrows: false });
-        const normalizar = (value) => String(value || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
         const parseFechaGastoApp = (value) => {
             if (typeof value === 'number') {
                 const excelDate = new Date(Math.round((value - 25569) * 86400 * 1000));
@@ -861,24 +870,11 @@ async function cargarDatos(cacheKey = "") {
             }
             return parseExcelDate(value);
         };
-        const appHeaders = (appRows[0] || []).map(normalizar);
+        const appHeaders = (appRows[0] || []).map(gastos_app_1.normalizar);
         const idxAppTienda = appHeaders.indexOf('TIENDA');
         const idxAppFechaGasto = appHeaders.indexOf('FECHA DEL GASTO');
         const idxAppCategoria = appHeaders.indexOf('CATEGORIA');
         const idxAppMonto = appHeaders.indexOf('MONTO');
-        const rutaDesdeTienda = (value) => {
-            const raw = String(value || '').trim();
-            const key = normalizar(raw).replace(/\s+/g, ' ');
-            if (key === 'MEXICALI' || key === 'MXL' || key === 'MXL 1' || key === 'MXL1')
-                return 'MXL 1';
-            if (key === 'RUTA 2000' || key === 'RUTA2000' || key === '2000')
-                return 'Ruta 2000';
-            if (key === 'RUTAS PLAYAS' || key === 'RUTA PLAYAS' || key === 'PLAYAS')
-                return 'Rutas Playas';
-            if (key === 'ENS' || key === 'ENSENADA')
-                return 'ENS';
-            return raw;
-        };
         if (idxAppTienda >= 0 && idxAppFechaGasto >= 0 && idxAppCategoria >= 0 && idxAppMonto >= 0) {
             for (let i = 1; i < appRows.length; i++) {
                 const row = appRows[i];
@@ -891,8 +887,8 @@ async function cargarDatos(cacheKey = "") {
                 const monto = sv(row[idxAppMonto]);
                 if (monto <= 0)
                     continue;
-                const ruta = rutaDesdeTienda(row[idxAppTienda]);
-                const categoria = normalizar(row[idxAppCategoria]);
+                const ruta = (0, gastos_app_1.rutaDesdeTienda)(row[idxAppTienda]);
+                const categoria = (0, gastos_app_1.normalizar)(row[idxAppCategoria]);
                 if (!ruta || !categoria)
                     continue;
                 const semKey = semanaDesdeFecha(fechaGasto);
@@ -947,5 +943,41 @@ async function cargarDatos(cacheKey = "") {
     }
     catch (e) { }
     return resultDict;
+}
+/**
+ * Devuelve el tablero con los gastos de la app sumados. No modifica `base`, así
+ * que se puede llamar en cada consulta sin acumular importes.
+ */
+function agregarGastosApp(base, gastos) {
+    const otros = structuredClone(base.gastos_otros || {});
+    const tipos = [...(base.gastos_tipos || [])];
+    const rutas = [...(base.gastos_sc || [])];
+    const semanas = new Set((base.semanas || []).map(Number));
+    for (const g of gastos) {
+        const [anio, mes, dia] = g.fecha.split('-').map(Number);
+        const fecha = new Date(anio, mes - 1, dia);
+        if (fecha < CORTE_GASTOS_APP || !(g.monto > 0))
+            continue;
+        const ruta = (0, gastos_app_1.rutaDesdeTienda)(g.tienda);
+        const categoria = (0, gastos_app_1.normalizar)(g.categoria);
+        if (!ruta || !categoria)
+            continue;
+        const iso = getISOWeekInfo(fecha);
+        let semana = iso.year * 100 + iso.week;
+        if (!semanas.has(semana)) {
+            const inicio = new Date(fecha);
+            inicio.setDate(inicio.getDate() - inicio.getDay());
+            semana = base.semana_to_week_starts?.[formatDateYMD(inicio)];
+            if (!semana)
+                continue; // aún no hay ventas de esa semana en el tablero
+        }
+        if (!rutas.includes(ruta))
+            rutas.push(ruta);
+        if (!tipos.includes(categoria))
+            tipos.push(categoria);
+        const porTipo = ((otros[ruta] ??= {})[categoria] ??= {});
+        porTipo[semana] = (porTipo[semana] || 0) + g.monto;
+    }
+    return { ...base, gastos_otros: otros, gastos_tipos: tipos, gastos_sc: rutas };
 }
 //# sourceMappingURL=data_processing.js.map
